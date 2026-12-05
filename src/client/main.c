@@ -23,11 +23,9 @@ static void on_sigint(int sig) {
   g_interrupted = 1;
 }
 
-/* ---------------- username and login ---------------- */
+// ---------------- username and login ---------------- 
 
-/* login payload: str username -> u8 status */
-
-// 1 to USERNAME_MAX characters from letters, digits, '_', '-' and '.'
+// login payload: str username -> u8 status */
 static bool valid_username(const char *s) {
   size_t len = strlen(s);
   if (len < 1 || len > USERNAME_MAX) {

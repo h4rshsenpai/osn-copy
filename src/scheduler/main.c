@@ -27,14 +27,26 @@ struct scheduler_args {
   in_port_t discovery_port;
 };
 
+// parse a port number; rejects empty strings, trailing garbage and values
+// outside 1..65535. returns -1 on error
+static int parse_port(const char *s) {
+  char *end;
+  errno = 0;
+  long v = strtol(s, &end, 10);
+  if (errno != 0 || end == s || *end != '\0' || v < 1 || v > 65535) {
+    return -1;
+  }
+  return (int)v;
+}
+
 static struct scheduler_args parse_cli(int argc, char **argv) {
   if (!(argc == 3 || argc == 5)) {
-    die("[SCHEDULER] bad cli syntax expected `./scheduler <port> " "<scheduling_algorithm> [-discovery-port <port>`");
+    die("[SCHEDULER] bad cli syntax expected `./scheduler <port> " "<scheduling_algorithm> [-discovery-port <port>]`");
   }
 
-  int port = strtol(argv[1], NULL, 10);
-  if (port == 0) {
-    die("[SCHEDULER] bad cli argument for port");
+  int port = parse_port(argv[1]);
+  if (port == -1) {
+    die("[SCHEDULER] bad cli argument for port (expected 1-65535)");
   }
 
   enum scheduler_algorithm alg;
@@ -54,9 +66,9 @@ static struct scheduler_args parse_cli(int argc, char **argv) {
     if (strcmp(argv[3], "-discovery-port") != 0) {
       die("[SCHEDULER] bad cli syntax. expected `-discovery-port <port>`");
     }
-    dport = strtol(argv[4], NULL, 10);
-    if (dport == 0) {
-      die("[SCHEDULER] bad cli argument for discovery-port");
+    dport = parse_port(argv[4]);
+    if (dport == -1) {
+      die("[SCHEDULER] bad cli argument for discovery-port (expected 1-65535)");
     }
   }
 
@@ -94,12 +106,14 @@ static bool init_scheduler_socket(struct sched_state *st) {
   // int ret = connect(sock, (struct sockaddr *)&addr, sizeof addr);
   int ret = bind(sock, (struct sockaddr *)&addr, sizeof addr);
   if (ret == -1) {
-    perror(NULL);
+    perror("bind");
+    close(sock);
     return false;
   }
   ret = listen(sock, 1024);
   if (ret == -1) {
-    perror(NULL);
+    perror("listen");
+    close(sock);
     return false;
   }
   st->sched_socket = sock;
@@ -239,16 +253,21 @@ static void drop_connection(struct sched_state *st, int i) {
 int main(int argc, char **argv) {
   struct scheduler_args args = parse_cli(argc, argv);
 
-  print_startup_header(args);
-
   struct sched_state state = {};
   state.discovery_port = args.discovery_port;
   state.port = args.port;
   state.alg = args.alg;
   state.next_job_id = 1;
+  // bind both sockets before announcing anything; discovery_listen dies on
+  // its own failures
   state.discovery_socket = discovery_listen(state.discovery_port);
-  init_scheduler_socket(&state);
+  if (!init_scheduler_socket(&state)) {
+    close(state.discovery_socket);
+    die("[SCHEDULER] failed to bind/listen on TCP port");
+  }
   struct sched_state *st = &state;
+
+  print_startup_header(args);
 
   // event loop
   while(true) {
