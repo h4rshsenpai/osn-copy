@@ -1,8 +1,11 @@
+#define _DEFAULT_SOURCE // getifaddrs under -std=c23
 #include "discovery.h"
 #include "common.h"
 #include "messages.h"
 #include <arpa/inet.h>
 #include <errno.h>
+#include <ifaddrs.h>
+#include <net/if.h>
 #include <stdio.h>
 #include <sys/socket.h>
 #include <sys/time.h>
@@ -18,7 +21,22 @@ static bool discovery_attempt(int sock, const struct sockaddr_in *dest, in_addr_
   put_u8(buf, &off, DISCOVERY_REQUEST);
   put_u8(buf, &off, DISCOVERY_ID);
   
-  if (sendto(sock, buf, off, 0, (const struct sockaddr *)dest, sizeof *dest) ==-1) {
+  // 255.255.255.255, plus every interface's own broadcast address (macOS
+  // often refuses the former without a default route)
+  bool sent = sendto(sock, buf, off, 0, (const struct sockaddr *)dest, sizeof *dest) != -1;
+  struct ifaddrs *ifs;
+  if (getifaddrs(&ifs) == 0) {
+    for (struct ifaddrs *ifa = ifs; ifa; ifa = ifa->ifa_next) {
+      if (!ifa->ifa_addr || ifa->ifa_addr->sa_family != AF_INET || !(ifa->ifa_flags & IFF_BROADCAST) || !(ifa->ifa_flags & IFF_UP) || !ifa->ifa_broadaddr) {
+        continue;
+      }
+      struct sockaddr_in bcast = *dest;
+      bcast.sin_addr = ((struct sockaddr_in *)ifa->ifa_broadaddr)->sin_addr;
+      sent |= sendto(sock, buf, off, 0, (struct sockaddr *)&bcast, sizeof bcast) != -1;
+    }
+    freeifaddrs(ifs);
+  }
+  if (!sent) {
     perror("discovery sendto");
     return false;
   }

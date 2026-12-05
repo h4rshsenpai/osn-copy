@@ -563,12 +563,14 @@ static void finish_job(job_slot_t *s)
         break;
     }
 
-    if (g_cb.on_finished)
-        g_cb.on_finished(&res, g_cb.ctx);
-
-    /* All output and the final report are out: clean up the job directory. */
+    /* All output and the last checkpoint are out: clean up the job directory
+     * before the final report, so a job the scheduler restarts right away
+     * (migrate, preempt) on another worker of this machine finds no leftover. */
     if (sandbox_remove_dir(s->dir) < 0)
         log_line("ERROR", "Job %d: could not remove %s: %s", res.job_id, s->dir, strerror(errno));
+
+    if (g_cb.on_finished)
+        g_cb.on_finished(&res, g_cb.ctx);
 
     pthread_mutex_lock(&g_lock);
     s->state = SLOT_FREE;

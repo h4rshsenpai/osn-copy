@@ -99,8 +99,7 @@ void cmd_follow_logs(struct ClientState *st, int job_id) {
     }
     struct Message m;
     if (!recv_message(st->scheduler_socket, &m)) {
-      printf("\nscheduler disconnected\n");
-      st->running = false;
+      st->disconnected = true;
       return;
     }
     done = follow_message(st, job_id, &m);

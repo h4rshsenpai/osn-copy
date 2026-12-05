@@ -1,3 +1,4 @@
+#define _POSIX_C_SOURCE 200809L // localtime_r under -std=c23 on glibc
 #include "log.h"
 
 #include <pthread.h>

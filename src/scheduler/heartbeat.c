@@ -1,13 +1,14 @@
 #include "common.h"
 #include "heartbeat.h"
+#include "binaries.h"
+#include "job_event.h"
+#include "jobs.h"
 #include "control.h"
 #include "job_events.h"
 #include "messages.h"
 #include "sched_state.h"
 #include "session.h"
 #include "workers.h"
-
-constexpr int MAX_JOB_ATTEMPTS = 3;
 
 // tell every logged-in client about a worker's new status
 static void notify_worker_status(struct sched_state *st, const struct worker_slot *w) {
@@ -35,6 +36,25 @@ void handle_worker_heartbeat(struct sched_state *st, int sock, const struct Mess
 
   w->last_heartbeat_ms = monotonic_ms();
   w->cpu_load_percent = cpu_load;
+
+  // Section 5D: live numbers for each job running there
+  uint32_t n_jobs = m->data_len >= 12 ? get_u32(m->data, &off) : 0;
+  for (uint32_t i = 0; i < n_jobs && off + 5 * 4 + 2 * 4 <= m->data_len; i++) {
+    struct JobEvent e;
+    decode_job_event(m->data, &off, &e);
+    struct Job *job = find_job(st, e.job_id);
+    if (job && job->state == RUNNING && st->job_worker_ids[job_index(st, job)] == worker_id) {
+      struct job_meta *meta = job_meta_of(st, job);
+      meta->has_telemetry = true;
+      meta->ram_mb = e.ram;
+      if (e.ram > meta->peak_ram_mb) {
+        meta->peak_ram_mb = e.ram;
+      }
+      meta->page_faults = e.page_fault_count;
+      meta->cpu_ms = e.cpu_time;
+    }
+    free_job_event(&e);
+  }
   if (w->info.worker_status == WORKER_SUSPECTED) {
     w->info.worker_status = WORKER_ALIVE;
     sched_log("[SCHEDULER] Worker %d SUSPECTED -> ALIVE (heartbeat received)", worker_id);
@@ -114,25 +134,44 @@ void check_worker_heartbeats(struct sched_state *st) {
     }
     notify_worker_status(st, w);
 
+    worker_forget_programs(w);
+
     for (int j = 0; j < st->job_count; j++) {
       struct Job *job = &st->jobs[j];
       if (st->job_worker_ids[j] != w->info.worker_id || job->state != RUNNING) {
         continue;
       }
-      sched_log("[SCHEDULER] Job %d RUNNING -> LOST", job->job_id);
+      struct job_meta *meta = &st->job_meta[j];
       job->state = LOST;
-      // the kill can no longer be confirmed
-      reply_pending_cancel(st, j, false);
+      st->job_migrating[j] = false;
+      meta->preempt_kill_sent = false;
+      meta->has_telemetry = false;
+
+      if (st->job_cancel_clients[j] != -1) {
+        // it was being cancelled anyway, and it isn't running any more
+        char reason[160];
+        snprintf(reason, sizeof reason, "RUNNING -> CANCELLED (requested by %s; Worker %d died)", meta->cancel_requester ? meta->cancel_requester : "a user", w->info.worker_id);
+        job->state = CANCELLED;
+        sched_log("[SCHEDULER] Job %d RUNNING -> LOST -> CANCELLED (cancel was in flight)", job->job_id);
+        reply_pending_cancel(st, j, true);
+        job_reached_final(st, job, reason);
+        continue;
+      }
 
       if (job->attempts < MAX_JOB_ATTEMPTS) {
         job->state = QUEUED;
         st->job_worker_ids[j] = 0;
-        sched_log("[SCHEDULER] Job %d LOST -> QUEUED (attempt %d lost)", job->job_id, job->attempts);
+        job->enqueue_time_ms = monotonic_ms();
+        job->last_logged_priority = job->priority;
+        sched_log("[SCHEDULER] Job %d RUNNING -> LOST -> QUEUED (attempt %d of %d lost)", job->job_id, job->attempts, MAX_JOB_ATTEMPTS);
+        announce_job_state(st, job, "");
       } else {
+        char reason[160];
+        snprintf(reason, sizeof reason, "Worker %d died; retry limit reached (%d attempts)", w->info.worker_id, job->attempts);
         job->state = FAILED_PERMANENT;
-        sched_log("[SCHEDULER] Job %d LOST -> FAILED_PERMANENT (%d attempts used)", job->job_id, job->attempts);
+        sched_log("[SCHEDULER] Job %d RUNNING -> LOST -> FAILED_PERMANENT (%d attempts used)", job->job_id, job->attempts);
+        job_reached_final(st, job, reason);
       }
-      announce_job_state(st, job, "");
     }
   }
 }

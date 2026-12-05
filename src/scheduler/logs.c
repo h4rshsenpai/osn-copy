@@ -4,6 +4,7 @@
 #include "jobs.h"
 #include "messages.h"
 #include "session.h"
+#include "workers.h"
 #include <string.h>
 
 // u32 job_id + bytes, as LOG_OUTPUT. Nothing is sent for an empty chunk
@@ -84,13 +85,15 @@ void handle_log_unsubscribe(struct sched_state *st, int client_socket, const str
 // The worker sends all of a job's output before its final WORKER_JOB_EVENT,
 // so followers get every byte before LOG_END.
 // payload: u32 job_id, bytes data
-void handle_worker_job_output(struct sched_state *st, const struct Message *m) {
+void handle_worker_job_output(struct sched_state *st, int sock, const struct Message *m) {
   size_t off = 0;
   int job_id = get_u32(m->data, &off);
   uint32_t len;
   const uint8_t *data = get_bytes(m->data, &off, &len);
   struct Job *job = find_job(st, job_id);
-  if (!job || len == 0) {
+  struct worker_slot *w = find_worker_by_socket(st, sock);
+  // output only counts from the worker the job is on
+  if (!job || !w || len == 0 || st->job_worker_ids[job_index(st, job)] != w->info.worker_id) {
     return;
   }
 

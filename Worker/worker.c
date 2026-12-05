@@ -678,6 +678,9 @@ static void handle_start_job(struct WorkerState *w, const struct Message *m) {
   if (rd_more(&r)) {
     rd_str(&r, hash, sizeof hash);
   }
+  if (rd_more(&r)) {
+    rd_str(&r, spec.args, sizeof spec.args);
+  }
   if (!r.ok) {
     log_line("ERROR", "Malformed start-job message from scheduler (job %d)", spec.job_id);
     if (spec.job_id > 0) {

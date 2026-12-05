@@ -21,6 +21,9 @@ struct ClientState {
   int scheduler_socket;
 
   bool running;
+  // the connection dropped; the main loop rediscovers, reconnects and logs
+  // in again with the same username
+  bool disconnected;
   // messages received by a handler while it waited for its own reply;
   // processed by the main loop after the handler returns
   struct Message queue[MSG_QUEUE_CAP];
@@ -52,6 +55,8 @@ void cmd_status(struct ClientState *st, int job_id);
 void cmd_cancel(struct ClientState *st, int job_id);
 void cmd_migrate(struct ClientState *st, int job_id);
 void cmd_nodes(struct ClientState *st);
+void cmd_crons(struct ClientState *st);
+void cmd_cancel_cron(struct ClientState *st, int template_id);
 
 /* ---- logs.c ---- */
 void cmd_logs(struct ClientState *st, int job_id);

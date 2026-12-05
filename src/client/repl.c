@@ -32,8 +32,12 @@ static bool wait_for(struct ClientState *st, enum MessageType type, struct Messa
 
 // send a request and wait for its reply
 bool client_request(struct ClientState *st, enum MessageType type, const uint8_t *payload, size_t len, enum MessageType reply_type, struct Message *reply) {
-  if (!send_message(st->scheduler_socket, type, payload, len) || !wait_for(st, reply_type, reply)) {
-    printf("no response from scheduler\n");
+  if (!send_message(st->scheduler_socket, type, payload, len)) {
+    st->disconnected = true;
+    return false;
+  }
+  if (!wait_for(st, reply_type, reply)) {
+    printf("[Client] No response from the scheduler.\n");
     return false;
   }
   return true;
@@ -60,7 +64,19 @@ bool client_request_job(struct ClientState *st, enum MessageType type, int job_i
 
 
 static void print_help(void) {
-  printf("commands:\n" "  submit <file> -cores <num> -ram <MB> -time <sec> -prio <num> " "[-gpu <num>] [-- args...]\n" "  status <job_id>\n" "  logs <job_id> [-f]\n" "  cancel <job_id>\n" "  migrate <job_id>\n" "  nodes\n" "  help\n" "  quit\n");
+  printf("commands:\n"
+         "  submit <file> -cores <num> -ram <MB> -time <sec> -prio <1-3>\n"
+         "         [-gpu <num>] [-depends-on <id|gN>,...] [-group <id>]\n"
+         "         [-preemptible] [-every <sec>] [-- args...]\n"
+         "  status <job_id>\n"
+         "  logs <job_id> [-f]\n"
+         "  cancel <job_id>\n"
+         "  migrate <job_id>\n"
+         "  nodes\n"
+         "  crons\n"
+         "  cancel-cron <template_id>\n"
+         "  help\n"
+         "  quit\n");
 }
 
 void handle_command(struct ClientState *st, char *line) {
@@ -80,6 +96,10 @@ void handle_command(struct ClientState *st, char *line) {
   }
   if (strcmp(cmd, "nodes") == 0) {
     cmd_nodes(st);
+    return;
+  }
+  if (strcmp(cmd, "crons") == 0) {
+    cmd_crons(st);
     return;
   }
   if (strcmp(cmd, "help") == 0) {
@@ -106,7 +126,7 @@ void handle_command(struct ClientState *st, char *line) {
     return;
   }
 
-  bool takes_id = strcmp(cmd, "status") == 0 || strcmp(cmd, "cancel") == 0 || strcmp(cmd, "migrate") == 0;
+  bool takes_id = strcmp(cmd, "status") == 0 || strcmp(cmd, "cancel") == 0 || strcmp(cmd, "migrate") == 0 || strcmp(cmd, "cancel-cron") == 0;
   if (!takes_id) {
     printf("unknown command '%s' (try 'help')\n", cmd);
     return;
@@ -119,6 +139,8 @@ void handle_command(struct ClientState *st, char *line) {
     cmd_status(st, job_id);
   } else if (strcmp(cmd, "migrate") == 0) {
     cmd_migrate(st, job_id);
+  } else if (strcmp(cmd, "cancel-cron") == 0) {
+    cmd_cancel_cron(st, job_id);
   } else {
     cmd_cancel(st, job_id);
   }
@@ -147,6 +169,12 @@ void handle_message(struct ClientState *st, struct Message *m) {
     } else if (status == WORKER_ALIVE) {
       printf("[Event] Worker %u is ALIVE again.\n", worker_id);
     }
+    break;
+  }
+  case TEXT_EVENT: {
+    char *text = get_str(m->data, &off);
+    printf("[Event] %s\n", text);
+    free(text);
     break;
   }
   case LOG_OUTPUT:

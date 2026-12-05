@@ -1,5 +1,7 @@
+#include "binaries.h"
 #include "common.h"
 #include "control.h"
+#include "cron.h"
 #include "discovery.h"
 #include "heartbeat.h"
 #include "job_events.h"
@@ -81,9 +83,9 @@ static void print_startup_header(struct scheduler_args args) {
   char *alg_name = args.alg == FIFO ? "FIFO" : "PRIORITY";
 
   // ports are stored in network byte order for the socket calls
-  printf("[SCHEDULER] Started on port %d. Algorithm: %s\n", ntohs(args.port),alg_name);
-  printf("[SCHEDULER] Discovery responder listening on UDP port %d.\n",ntohs(args.discovery_port));
-  printf("[SCHEDULER] Listening for incoming connections...\n");
+  sched_log("[SCHEDULER] Started on port %d. Algorithm: %s", ntohs(args.port), alg_name);
+  sched_log("[SCHEDULER] Discovery responder listening on UDP port %d.", ntohs(args.discovery_port));
+  sched_log("[SCHEDULER] Listening for incoming connections...");
 }
 
 static bool init_scheduler_socket(struct sched_state *st) {
@@ -130,7 +132,11 @@ static bool init_scheduler_socket(struct sched_state *st) {
  *   u8 n_jobs, u32 job_id * n_jobs
  */
 static void handle_nodes_request(struct sched_state *st, int client_socket) {
-  size_t response_cap = 1 + st->worker_count * (8 * sizeof(uint32_t) + sizeof(uint8_t)) + (size_t)st->worker_count * st->job_count * sizeof(uint32_t);
+  int running = 0;
+  for (int j = 0; j < st->job_count; j++) {
+    running += st->jobs[j].state == RUNNING;
+  }
+  size_t response_cap = 1 + st->worker_count * (8 * sizeof(uint32_t) + sizeof(uint8_t)) + (size_t)running * sizeof(uint32_t);
   uint8_t *response = malloc(response_cap);
   size_t off = 0;
   // workers that drained and left aren't part of the cluster any more
@@ -202,7 +208,7 @@ static void handle_client_message(struct sched_state *st, int client_socket, str
       handle_worker_register(st, client_socket, m);
       break;
     case WORKER_JOB_EVENT:
-      handle_worker_job_event(st, m);
+      handle_worker_job_event(st, client_socket, m);
       break;
     case KILL_JOB_RESPONSE:
       handle_kill_job_response(st, m);
@@ -210,15 +216,23 @@ static void handle_client_message(struct sched_state *st, int client_socket, str
     case WORKER_HEARTBEAT:
       handle_worker_heartbeat(st, client_socket, m);
       break;
-    // not used by the scheduler yet; so they don't spam the log
     case WORKER_CACHE_INVENTORY:
+      handle_worker_cache_inventory(st, client_socket, m);
+      break;
     case WORKER_CACHE_MISSING:
+      handle_worker_cache_missing(st, client_socket, m);
       break;
     case WORKER_JOB_OUTPUT:
-      handle_worker_job_output(st, m);
+      handle_worker_job_output(st, client_socket, m);
       break;
     case WORKER_CHECKPOINT:
-      handle_worker_checkpoint(st, m);
+      handle_worker_checkpoint(st, client_socket, m);
+      break;
+    case CRONS_REQUEST:
+      handle_crons_request(st, client_socket);
+      break;
+    case CANCEL_CRON:
+      handle_cancel_cron(st, client_socket, m);
       break;
     case MIGRATE_JOB:
       handle_migrate_job(st, client_socket, m);
@@ -253,7 +267,8 @@ static void drop_connection(struct sched_state *st, int i) {
 int main(int argc, char **argv) {
   struct scheduler_args args = parse_cli(argc, argv);
 
-  struct sched_state state = {};
+  // large (every job ever submitted), so not on the stack
+  static struct sched_state state;
   state.discovery_port = args.discovery_port;
   state.port = args.port;
   state.alg = args.alg;
@@ -326,8 +341,10 @@ int main(int argc, char **argv) {
     }
 
     check_worker_heartbeats(st);
+    cron_tick(st);
 
     schedule_pending_jobs(st);
+    release_finished_binaries(st);
   }
 
   for (int i = 0; i < st->client_count; i++) {

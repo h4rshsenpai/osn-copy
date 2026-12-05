@@ -51,7 +51,7 @@ void handle_worker_register(struct sched_state *st, int sock, const struct Messa
 
   int worker_id = 0;
   if (st->worker_count < MAX_WORKERS) {
-    worker_id = st->worker_count + 1;
+    worker_id = WORKER_ID_BASE + st->worker_count + 1;
     st->workers[st->worker_count++] = (struct worker_slot){
         .socket = sock,
         .last_heartbeat_ms = monotonic_ms(),

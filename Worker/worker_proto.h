@@ -24,7 +24,8 @@
  * WORKER_START_JOB           s->w  u32 state, u32 job_id, u32 prio, u32 cores,
  *                                  u32 ram_mb, u32 time_sec, u32 gpu,
  *                                  str path, bytes executable,
- *                                  [optional] str sha256_hex
+ *                                  [optional] str sha256_hex ("" for none),
+ *                                  [optional] str args (space-separated)
  *     - executable non-empty: the program; the worker caches it (Section 13).
  *     - executable empty + sha256 given: "you already have this one". If the
  *       worker doesn't, it answers WORKER_CACHE_MISSING instead of running.

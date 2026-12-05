@@ -7,9 +7,13 @@ common_src = files('common.c')
 # scheduler and client each build from their own folder plus src/shared
 shared_src = files('src/shared/job_event.c')
 
-sched_inc = include_directories('.', 'src/shared', 'src/scheduler')
+# the scheduler hashes programs with the worker's SHA-256 (Section 13)
+sched_inc = include_directories('.', 'src/shared', 'src/scheduler', 'Worker')
 sched_src = files(
+  'src/scheduler/binaries.c',
   'src/scheduler/control.c',
+  'src/scheduler/cron.c',
+  'src/scheduler/deps.c',
   'src/scheduler/discovery.c',
   'src/scheduler/heartbeat.c',
   'src/scheduler/job_events.c',
@@ -17,8 +21,10 @@ sched_src = files(
   'src/scheduler/logs.c',
   'src/scheduler/main.c',
   'src/scheduler/policy.c',
+  'src/scheduler/preempt.c',
   'src/scheduler/session.c',
   'src/scheduler/workers.c',
+  'Worker/sha256.c',
 )
 
 client_inc = include_directories('.', 'src/shared', 'src/client')

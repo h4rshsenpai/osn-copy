@@ -49,6 +49,25 @@ enum MessageType {
   LOG_END,
   // client -> scheduler: u32 job_id, no reply (Ctrl+C during logs -f)
   LOG_UNSUBSCRIBE,
+  // Section 12. client -> scheduler (no payload)
+  CRONS_REQUEST,
+  // scheduler -> client: u32 n, then per template: u32 id, every_sec, runs,
+  // u8 active, str user, str command
+  CRONS_RESPONSE,
+  // client -> scheduler: u32 template_id
+  CANCEL_CRON,
+  // scheduler -> client: u8 ok, str message
+  CANCEL_CRON_RESPONSE,
+  // scheduler -> client: str text, printed as "[Event] <text>"
+  TEXT_EVENT,
+};
+
+// SUBMIT_JOB_RESPONSE status
+enum SubmitStatus {
+  SUBMIT_OK,
+  SUBMIT_QUEUE_FULL,
+  SUBMIT_BAD_REQUEST, // unreadable program, bad flags
+  SUBMIT_BAD_DEPENDENCY,
 };
 
 struct Message {
